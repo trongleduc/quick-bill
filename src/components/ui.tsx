@@ -21,7 +21,7 @@ export function buttonClass(variant: Variant = "secondary", size: Size = "md", e
 }
 
 export const inputClass = cn(
-  "h-10 w-full min-w-0 rounded-lg border border-line bg-surface px-3 text-[15px] text-fg shadow-card",
+  "h-10 w-full min-w-0 rounded-lg border border-line bg-surface px-3 text-base text-fg shadow-card",
   "placeholder:text-muted/70 transition-colors",
   "hover:border-line-strong focus:border-primary focus:outline-none focus:ring-3 focus:ring-[var(--ring)]",
   "disabled:opacity-60 sm:text-sm",

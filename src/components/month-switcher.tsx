@@ -45,7 +45,7 @@ export function MonthSwitcher({ month, basePath, today }: { month: string; baseP
             onChange={(e) => {
               if (isMonth(e.target.value)) router.push(href(e.target.value), { scroll: false });
             }}
-            className="pointer-events-none absolute inset-0 opacity-0"
+            className="pointer-events-none absolute inset-0 text-base opacity-0"
             tabIndex={-1}
           />
         </div>
