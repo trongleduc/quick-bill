@@ -4,11 +4,13 @@ import { ArrowRight } from "lucide-react";
 import { ComparisonCard } from "@/components/comparison";
 import { CopyButton } from "@/components/copy-button";
 import { ExpenseForm } from "@/components/expense-form";
+import { ExpenseList } from "@/components/expense-list";
 import { MonthSwitcher } from "@/components/month-switcher";
 import { PageSkeleton } from "@/components/skeleton";
 import { Card, CardHeader, Empty, PageHeader, Stat, Tag } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
 import { CATEGORIES } from "@/lib/categories";
+import { memberColor } from "@/lib/colors";
 import {
   billGrandTotal,
   getBillMonth,
@@ -18,8 +20,9 @@ import {
   listPaymentAccounts,
   memberBillTotal,
 } from "@/lib/data";
+import { toExpenseView } from "@/lib/expense-view";
 import { formatVND } from "@/lib/money";
-import { currentMonth, formatShortDate, formatTime, monthLabel, resolveMonth, shiftMonth } from "@/lib/month";
+import { currentMonth, monthLabel, resolveMonth, shiftMonth } from "@/lib/month";
 
 export default function OverviewPage(props: PageProps<"/">) {
   return (
@@ -164,7 +167,7 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/">["search
           </div>
         </Card>
 
-        <Card>
+        <Card className="overflow-hidden">
           <CardHeader
             title="Khoản chi gần đây"
             action={
@@ -173,23 +176,14 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/">["search
               </Link>
             }
           />
-          {expenses.length === 0 ? (
-            <Empty title="Chưa có khoản chi nào" />
-          ) : (
-            <ul className="divide-y divide-line">
-              {expenses.slice(0, 6).map((e) => (
-                <li key={e.id} className="flex items-center gap-3 px-4 py-2.5 sm:px-5">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{e.description}</p>
-                    <p className="num text-xs text-muted">
-                      {e.memberName} · {formatShortDate(e.spentAt)} {formatTime(e.spentAt)}
-                    </p>
-                  </div>
-                  <span className="num text-sm font-semibold">{formatVND(e.amount)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
+          <ExpenseList
+            expenses={expenses.slice(0, 6).map(toExpenseView)}
+            members={members.map((m, i) => ({ id: m.id, name: m.name, color: memberColor(i) }))}
+            currentUserId={user.id}
+            isAdmin={user.isAdmin}
+            suggestions={suggestions}
+            filterable={false}
+          />
         </Card>
       </div>
 

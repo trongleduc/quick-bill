@@ -1,6 +1,6 @@
 import "server-only";
 import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
-import { SCHEMA_STATEMENTS } from "./schema";
+import { SCHEMA_STATEMENTS, SCHEMA_VERSION } from "./schema";
 
 let client: NeonQueryFunction<false, false> | null = null;
 
@@ -18,6 +18,34 @@ export async function ensureSchema() {
   for (const statement of SCHEMA_STATEMENTS) {
     await sql.query(statement);
   }
+  await sql`
+    INSERT INTO app_meta (key, value) VALUES ('schema_version', ${String(SCHEMA_VERSION)})
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+  `;
+}
+
+let migration: Promise<void> | null = null;
+
+/**
+ * Brings an existing database up to SCHEMA_VERSION. One cheap query per server instance;
+ * only runs the statements when the stored version is behind.
+ */
+export function ensureSchemaOnce() {
+  migration ??= (async () => {
+    try {
+      const rows = await db()`SELECT value FROM app_meta WHERE key = 'schema_version'`;
+      if (Number(rows[0]?.value ?? 0) >= SCHEMA_VERSION) return;
+    } catch (err) {
+      if (!isMissingTable(err)) throw err;
+    }
+    // Only migrate a database that has been set up; a fresh one is handled by /setup.
+    const members = await db()`SELECT to_regclass('public.members') AS t`;
+    if (members[0]?.t) await ensureSchema();
+  })().catch((err) => {
+    migration = null;
+    throw err;
+  });
+  return migration;
 }
 
 /** Postgres "relation does not exist": schema not created yet. */

@@ -62,11 +62,6 @@ export function dayKey(d: Date | string) {
   return `${get("year")}-${get("month")}-${get("day")}`;
 }
 
-/** Adds server-formatted labels to an expense-like row. */
-export function withDayLabels<T extends { spentAt: string }>(row: T) {
-  return { ...row, day: dayKey(row.spentAt), dayLabel: formatDay(row.spentAt), time: formatTime(row.spentAt) };
-}
-
 /** "YYYY-MM-DDTHH:mm" in Vietnam time, for <input type="datetime-local">. */
 export function toVNLocalInput(d: Date | string) {
   const get = partsOf(new Date(d), {

@@ -1,17 +1,17 @@
 "use client";
 
-import { useState } from "react";
-import { Pencil, Trash2 } from "lucide-react";
-import { deleteExpense } from "@/app/actions";
+import { useCallback, useEffect, useState, useTransition } from "react";
+import { LoaderCircle, Pencil, Trash2, Undo2 } from "lucide-react";
+import { deleteExpense, restoreExpense } from "@/app/actions";
 import type { Expense } from "@/lib/data";
+import type { ExpenseView } from "@/lib/expense-view";
 import { formatVND } from "@/lib/money";
 import { ActionForm, SubmitButton } from "./action-form";
 import { ExpenseForm } from "./expense-form";
 import { Modal } from "./modal";
 import { Avatar, Empty, buttonClass, cn } from "./ui";
 
-/** Labels are formatted on the server so SSR and hydration always agree. */
-export type ExpenseView = Expense & { day: string; dayLabel: string; time: string };
+export type { ExpenseView };
 
 type Props = {
   expenses: ExpenseView[];
@@ -26,6 +26,8 @@ export function ExpenseList({ expenses, members, currentUserId, isAdmin, suggest
   const [who, setWho] = useState<number | null>(null);
   const [editing, setEditing] = useState<Expense | null>(null);
   const [removing, setRemoving] = useState<Expense | null>(null);
+  const [undo, setUndo] = useState<{ id: number; message: string } | null>(null);
+  const closeUndo = useCallback(() => setUndo(null), []);
   const colors = new Map(members.map((m) => [m.id, m.color]));
 
   const visible = who === null ? expenses : expenses.filter((e) => e.memberId === who);
@@ -75,10 +77,11 @@ export function ExpenseList({ expenses, members, currentUserId, isAdmin, suggest
                         <p className="text-xs text-muted">
                           {e.memberName} · <span className="num">{e.time}</span>
                         </p>
+                        {e.audit && <p className="num mt-0.5 truncate text-[11px] italic text-muted/90">{e.audit}</p>}
                       </div>
                       <span className="num text-sm font-semibold">{formatVND(e.amount)}</span>
-                      {canEdit && (
-                        <div className="-mr-2 flex sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+                      {canEdit ? (
+                        <div className="-mr-2 flex text-muted/70 transition-colors group-hover:text-muted">
                           <IconButton label="Sửa" onClick={() => setEditing(e)}>
                             <Pencil className="size-4" aria-hidden />
                           </IconButton>
@@ -86,6 +89,9 @@ export function ExpenseList({ expenses, members, currentUserId, isAdmin, suggest
                             <Trash2 className="size-4" aria-hidden />
                           </IconButton>
                         </div>
+                      ) : (
+                        // keeps amounts aligned with rows that have actions
+                        <span aria-hidden className="-mr-2 w-16 shrink-0" />
                       )}
                     </li>
                   );
@@ -113,11 +119,21 @@ export function ExpenseList({ expenses, members, currentUserId, isAdmin, suggest
 
       <Modal open={removing !== null} onClose={() => setRemoving(null)} title="Xóa khoản chi?">
         {removing && (
-          <ActionForm action={deleteExpense} quietSuccess onSuccess={() => setRemoving(null)}>
+          <ActionForm
+            action={deleteExpense}
+            quietSuccess
+            onSuccess={(s) => {
+              setRemoving(null);
+              if (s?.undoId) setUndo({ id: s.undoId, message: s.message ?? "Đã xóa." });
+            }}
+          >
             <input type="hidden" name="id" value={removing.id} />
             <p className="text-sm text-fg-2">
               <span className="font-medium text-fg">{removing.description}</span> ·{" "}
-              <span className="num">{formatVND(removing.amount)}</span> của {removing.memberName}. Không thể hoàn tác.
+              <span className="num">{formatVND(removing.amount)}</span> của {removing.memberName}.
+            </p>
+            <p className="mt-2 text-[13px] text-muted">
+              Bạn có thể bấm “Hoàn tác” ngay sau khi xóa.{isAdmin ? " Khoản đã xóa nằm trong thùng rác của tháng." : ""}
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button type="button" onClick={() => setRemoving(null)} className={buttonClass("ghost")}>
@@ -128,6 +144,46 @@ export function ExpenseList({ expenses, members, currentUserId, isAdmin, suggest
           </ActionForm>
         )}
       </Modal>
+
+      {undo && <UndoToast key={undo.id} id={undo.id} message={undo.message} onClose={closeUndo} />}
+    </div>
+  );
+}
+
+const UNDO_MS = 10_000;
+
+function UndoToast({ id, message, onClose }: { id: number; message: string; onClose: () => void }) {
+  const [pending, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const t = setTimeout(onClose, UNDO_MS);
+    return () => clearTimeout(t);
+  }, [onClose]);
+
+  return (
+    <div
+      role="status"
+      className="fixed inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-md items-center gap-3 rounded-xl bg-fg px-4 py-3 text-sm text-bg shadow-pop lg:bottom-6"
+    >
+      <span className="min-w-0 flex-1 truncate">{error ?? message}</span>
+      <button
+        type="button"
+        disabled={pending}
+        onClick={() =>
+          startTransition(async () => {
+            const fd = new FormData();
+            fd.set("id", String(id));
+            const res = await restoreExpense(null, fd);
+            if (res?.ok) onClose();
+            else setError(res?.message ?? "Không hoàn tác được.");
+          })
+        }
+        className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 font-semibold text-primary-soft hover:bg-white/10"
+      >
+        {pending ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : <Undo2 className="size-4" aria-hidden />}
+        Hoàn tác
+      </button>
     </div>
   );
 }

@@ -1,6 +1,13 @@
-// Idempotent schema, safe to run many times (CREATE ... IF NOT EXISTS).
+// Idempotent schema, safe to run many times (CREATE ... IF NOT EXISTS / ADD COLUMN IF NOT EXISTS).
 // Imported by the setup action and by scripts/db-setup.mjs, so keep it free of imports.
+// Bump SCHEMA_VERSION whenever a statement is added so existing databases migrate on next request.
+export const SCHEMA_VERSION = 2;
+
 export const SCHEMA_STATEMENTS: string[] = [
+  `CREATE TABLE IF NOT EXISTS app_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS members (
     id SERIAL PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
@@ -43,6 +50,12 @@ export const SCHEMA_STATEMENTS: string[] = [
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )`,
   `CREATE INDEX IF NOT EXISTS expenses_spent_at_idx ON expenses (spent_at)`,
+  // v2: audit trail + soft delete
+  `ALTER TABLE expenses ADD COLUMN IF NOT EXISTS created_by INT REFERENCES members(id) ON DELETE SET NULL`,
+  `ALTER TABLE expenses ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ`,
+  `ALTER TABLE expenses ADD COLUMN IF NOT EXISTS updated_by INT REFERENCES members(id) ON DELETE SET NULL`,
+  `ALTER TABLE expenses ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ`,
+  `ALTER TABLE expenses ADD COLUMN IF NOT EXISTS deleted_by INT REFERENCES members(id) ON DELETE SET NULL`,
   `CREATE TABLE IF NOT EXISTS settlements (
     month TEXT NOT NULL,
     member_id INT NOT NULL REFERENCES members(id) ON DELETE CASCADE,

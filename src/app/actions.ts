@@ -7,13 +7,22 @@ import { db, ensureSchema, isUniqueViolation } from "@/lib/db";
 import { createSession, deleteSession } from "@/lib/session";
 import { AuthError, actionAdmin, actionUser } from "@/lib/auth";
 import { CATEGORIES, type BillMode, isCategory, splitEvenly } from "@/lib/categories";
-import { parseMoney } from "@/lib/money";
-import { fromVNLocalInput, isMonth } from "@/lib/month";
+import { formatVND, parseMoney } from "@/lib/money";
+import { currentMonth, formatShortDate, formatTime, fromVNLocalInput, isMonth, monthLabel, monthOf } from "@/lib/month";
 
-export type ActionState = { ok: boolean; message?: string; at?: number } | null;
+export type ActionState = {
+  ok: boolean;
+  message?: string;
+  at?: number;
+  /** Soft problems: the form shows them and asks the person to confirm ("Vẫn lưu"). */
+  warnings?: string[];
+  /** Id of a just-deleted row, so the UI can offer "Hoàn tác". */
+  undoId?: number;
+} | null;
 
-const ok = (message?: string): ActionState => ({ ok: true, message, at: Date.now() });
+const ok = (message?: string, extra?: Partial<NonNullable<ActionState>>): ActionState => ({ ok: true, message, at: Date.now(), ...extra });
 const fail = (message: string): ActionState => ({ ok: false, message, at: Date.now() });
+const confirmNeeded = (warnings: string[]): ActionState => ({ ok: false, warnings, at: Date.now() });
 
 async function guarded(fn: () => Promise<ActionState>): Promise<ActionState> {
   try {
@@ -311,31 +320,89 @@ export async function saveBills(month: string, inputs: BillInput[]): Promise<Act
 
 /* ───────────────────────── Expenses ───────────────────────── */
 
-function readExpense(fd: FormData) {
+const SMALL_AMOUNT = 1_000; // "55" typed instead of "55k"
+const LARGE_AMOUNT = 2_000_000; // an extra zero slipped in
+const MAX_PAST_DAYS = 400;
+const FUTURE_SLACK_MS = 10 * 60 * 1000;
+
+type ExpenseInput = { amount: number; description: string; spentAt: Date };
+
+/** Hard validation: anything that fails here is never stored. */
+function readExpense(fd: FormData): ExpenseInput | { error: string } {
   const amount = parseMoney(fd.get("amount"));
-  const description = str(fd, "description");
+  const description = str(fd, "description").replace(/\s+/g, " ");
   const rawTime = str(fd, "spentAt");
   const spentAt = rawTime ? fromVNLocalInput(rawTime) : new Date();
-  if (amount === null || amount <= 0) return { error: "Nhập số tiền, ví dụ 55000 hoặc 55k." } as const;
-  if (amount > MAX_AMOUNT) return { error: "Số tiền quá lớn." } as const;
-  if (!description) return { error: "Ghi rõ đã chi cho việc gì." } as const;
-  if (description.length > 200) return { error: "Mô tả tối đa 200 ký tự." } as const;
-  if (!spentAt) return { error: "Thời gian không hợp lệ." } as const;
-  return { amount, description, spentAt } as const;
+
+  if (amount === null || amount <= 0) return { error: "Nhập số tiền, ví dụ 55000 hoặc 55k." };
+  if (amount > MAX_AMOUNT) return { error: "Số tiền quá lớn." };
+  if (description.length < 2) return { error: "Ghi rõ đã chi cho việc gì (ít nhất 2 ký tự)." };
+  if (!/\p{L}/u.test(description)) return { error: "Mô tả cần có chữ, ví dụ “Đổi bình nước”." };
+  if (description.length > 200) return { error: "Mô tả tối đa 200 ký tự." };
+  if (!spentAt) return { error: "Thời gian không hợp lệ." };
+  if (spentAt.getTime() > Date.now() + FUTURE_SLACK_MS) return { error: "Thời gian chi không thể ở tương lai." };
+  if (spentAt.getTime() < Date.now() - MAX_PAST_DAYS * 86_400_000) return { error: "Thời gian quá xa, kiểm tra lại năm." };
+  return { amount, description, spentAt };
+}
+
+/** Soft checks: likely mistakes the person must confirm before saving. */
+async function expenseWarnings(input: ExpenseInput, memberId: number, excludeId: number | null) {
+  const warnings: string[] = [];
+  const { amount, description, spentAt } = input;
+
+  if (amount < SMALL_AMOUNT) {
+    warnings.push(`Số tiền chỉ ${formatVND(amount)}. Nếu ý bạn là ${formatVND(amount * 1000)}, hãy gõ “${amount}k”.`);
+  }
+  if (amount >= LARGE_AMOUNT) {
+    warnings.push(`Khoản này khá lớn: ${formatVND(amount)}. Kiểm tra lại xem có thừa số 0 không.`);
+  }
+
+  const t = spentAt.toISOString();
+  const dup = await db()`
+    SELECT description, amount, spent_at FROM expenses
+    WHERE member_id = ${memberId} AND amount = ${amount} AND deleted_at IS NULL
+      AND id <> ${excludeId ?? 0}
+      AND (
+        (lower(description) = lower(${description})
+          AND spent_at BETWEEN ${t}::timestamptz - interval '12 hours' AND ${t}::timestamptz + interval '12 hours')
+        OR created_at > now() - interval '10 minutes'
+      )
+    ORDER BY spent_at DESC LIMIT 1
+  `;
+  if (dup[0]) {
+    const d = dup[0];
+    warnings.push(
+      `Có thể bị trùng: đã có “${d.description}” ${formatVND(Number(d.amount))} lúc ${formatTime(d.spent_at as string)} ngày ${formatShortDate(d.spent_at as string)}.`,
+    );
+  }
+
+  const month = monthOf(spentAt);
+  if (month < currentMonth()) {
+    warnings.push(`Khoản này thuộc ${monthLabel(month).toLowerCase()}, sẽ làm thay đổi số tiền cần thanh toán của tháng đó.`);
+  }
+  return warnings;
 }
 
 export async function addExpense(_: ActionState, fd: FormData): Promise<ActionState> {
   return guarded(async () => {
     const user = await actionUser();
-    const parsed = readExpense(fd);
-    if ("error" in parsed) return fail(parsed.error!);
+    const input = readExpense(fd);
+    if ("error" in input) return fail(input.error);
+    // Members always record their own spending; only admins may pick someone else.
     const memberId = user.isAdmin ? (intOf(fd, "memberId") ?? user.id) : user.id;
 
-    await db()`
-      INSERT INTO expenses (member_id, amount, description, spent_at)
-      SELECT ${memberId}, ${parsed.amount}, ${parsed.description}, ${parsed.spentAt.toISOString()}
+    if (fd.get("confirm") !== "1") {
+      const warnings = await expenseWarnings(input, memberId, null);
+      if (warnings.length) return confirmNeeded(warnings);
+    }
+
+    const rows = await db()`
+      INSERT INTO expenses (member_id, amount, description, spent_at, created_by)
+      SELECT ${memberId}, ${input.amount}, ${input.description}, ${input.spentAt.toISOString()}, ${user.id}
       WHERE EXISTS (SELECT 1 FROM members WHERE id = ${memberId} AND archived = FALSE)
+      RETURNING id
     `;
+    if (rows.length === 0) return fail("Người chi không hợp lệ.");
     refresh();
     return ok("Đã ghi khoản chi.");
   });
@@ -346,38 +413,77 @@ export async function updateExpense(_: ActionState, fd: FormData): Promise<Actio
     const user = await actionUser();
     const id = intOf(fd, "id");
     if (!id) return fail("Thiếu khoản chi.");
-    const parsed = readExpense(fd);
-    if ("error" in parsed) return fail(parsed.error!);
+    const input = readExpense(fd);
+    if ("error" in input) return fail(input.error);
 
     const sql = db();
-    const rows = user.isAdmin
-      ? await sql`
-          UPDATE expenses SET amount = ${parsed.amount}, description = ${parsed.description},
-            spent_at = ${parsed.spentAt.toISOString()},
-            member_id = COALESCE((SELECT id FROM members WHERE id = ${intOf(fd, "memberId")} AND archived = FALSE), member_id)
-          WHERE id = ${id} RETURNING id`
-      : await sql`
-          UPDATE expenses SET amount = ${parsed.amount}, description = ${parsed.description},
-            spent_at = ${parsed.spentAt.toISOString()}
-          WHERE id = ${id} AND member_id = ${user.id} RETURNING id`;
+    const found = await sql`SELECT member_id FROM expenses WHERE id = ${id} AND deleted_at IS NULL`;
+    if (!found[0]) return fail("Khoản chi này không còn nữa.");
+    if (!user.isAdmin && found[0].member_id !== user.id) return fail("Bạn chỉ sửa được khoản chi của mình.");
+    const memberId = user.isAdmin ? (intOf(fd, "memberId") ?? (found[0].member_id as number)) : user.id;
+
+    if (fd.get("confirm") !== "1") {
+      const warnings = await expenseWarnings(input, memberId, id);
+      if (warnings.length) return confirmNeeded(warnings);
+    }
+
+    const rows = await sql`
+      UPDATE expenses SET amount = ${input.amount}, description = ${input.description},
+        spent_at = ${input.spentAt.toISOString()}, updated_at = now(), updated_by = ${user.id},
+        member_id = COALESCE((SELECT id FROM members WHERE id = ${memberId} AND archived = FALSE), member_id)
+      WHERE id = ${id} AND deleted_at IS NULL AND (${user.isAdmin} OR member_id = ${user.id})
+      RETURNING id
+    `;
     if (rows.length === 0) return fail("Bạn chỉ sửa được khoản chi của mình.");
     refresh();
     return ok("Đã cập nhật.");
   });
 }
 
+/** Soft delete: the row stays in the trash so it can be undone or restored by an admin. */
 export async function deleteExpense(_: ActionState, fd: FormData): Promise<ActionState> {
   return guarded(async () => {
     const user = await actionUser();
     const id = intOf(fd, "id");
     if (!id) return fail("Thiếu khoản chi.");
-    const sql = db();
-    const rows = user.isAdmin
-      ? await sql`DELETE FROM expenses WHERE id = ${id} RETURNING id`
-      : await sql`DELETE FROM expenses WHERE id = ${id} AND member_id = ${user.id} RETURNING id`;
+    const rows = await db()`
+      UPDATE expenses SET deleted_at = now(), deleted_by = ${user.id}
+      WHERE id = ${id} AND deleted_at IS NULL AND (${user.isAdmin} OR member_id = ${user.id})
+      RETURNING id, description
+    `;
     if (rows.length === 0) return fail("Bạn chỉ xóa được khoản chi của mình.");
     refresh();
-    return ok("Đã xóa khoản chi.");
+    return ok(`Đã xóa “${rows[0].description}”.`, { undoId: id });
+  });
+}
+
+/** Admins restore anything from the trash; members can undo only their own deletion. */
+export async function restoreExpense(_: ActionState, fd: FormData): Promise<ActionState> {
+  return guarded(async () => {
+    const user = await actionUser();
+    const id = intOf(fd, "id");
+    if (!id) return fail("Thiếu khoản chi.");
+    const rows = await db()`
+      UPDATE expenses SET deleted_at = NULL, deleted_by = NULL
+      WHERE id = ${id} AND deleted_at IS NOT NULL
+        AND (${user.isAdmin} OR (member_id = ${user.id} AND deleted_by = ${user.id}))
+      RETURNING id
+    `;
+    if (rows.length === 0) return fail("Không khôi phục được khoản chi này.");
+    refresh();
+    return ok("Đã khôi phục.");
+  });
+}
+
+/** Admin only: remove a trashed row for good. */
+export async function purgeExpense(_: ActionState, fd: FormData): Promise<ActionState> {
+  return guarded(async () => {
+    await actionAdmin();
+    const id = intOf(fd, "id");
+    if (!id) return fail("Thiếu khoản chi.");
+    await db()`DELETE FROM expenses WHERE id = ${id} AND deleted_at IS NOT NULL`;
+    refresh();
+    return ok("Đã xóa vĩnh viễn.");
   });
 }
 

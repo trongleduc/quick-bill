@@ -22,6 +22,9 @@
 
   --danger: oklch(0.56 0.18 25);
   --danger-soft: oklch(0.96 0.025 25);
+  --warn: oklch(0.5 0.11 70);
+  --warn-soft: oklch(0.97 0.04 85);
+  --warn-line: oklch(0.86 0.09 82);
   --up: oklch(0.55 0.17 30);
   --down: oklch(0.52 0.12 160);
 
@@ -63,6 +66,9 @@
 
   --danger: oklch(0.7 0.16 25);
   --danger-soft: oklch(0.3 0.06 25);
+  --warn: oklch(0.84 0.12 85);
+  --warn-soft: oklch(0.28 0.04 80);
+  --warn-line: oklch(0.42 0.07 80);
   --up: oklch(0.74 0.14 35);
   --down: oklch(0.76 0.12 160);
 
@@ -100,6 +106,9 @@
   --color-primary-ink: var(--primary-ink);
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-warn-line: var(--warn-line);
   --color-up: var(--up);
   --color-down: var(--down);
   --font-sans: var(--font-app), ui-sans-serif, system-ui, sans-serif;

@@ -156,24 +156,64 @@ export type Expense = {
   amount: number;
   description: string;
   spentAt: string;
+  /** Who typed it in, when it wasn't the spender (admin entering on someone's behalf). */
+  createdByName: string | null;
+  updatedAt: string | null;
+  updatedByName: string | null;
 };
 
-export async function getExpenses(month: string): Promise<Expense[]> {
-  const { start, end } = monthRange(month);
-  const rows = await db()`
-    SELECT e.id, e.member_id, m.name AS member_name, e.amount, e.description, e.spent_at
-    FROM expenses e JOIN members m ON m.id = e.member_id
-    WHERE e.spent_at >= ${start.toISOString()} AND e.spent_at < ${end.toISOString()}
-    ORDER BY e.spent_at DESC, e.id DESC
-  `;
-  return rows.map((r) => ({
+export type DeletedExpense = Expense & { deletedAt: string; deletedByName: string | null };
+
+const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
+
+function toExpense(r: Record<string, unknown>): Expense {
+  const createdBy = r.created_by as number | null;
+  return {
     id: r.id as number,
     memberId: r.member_id as number,
     memberName: r.member_name as string,
     amount: num(r.amount),
     description: r.description as string,
-    spentAt: new Date(r.spent_at as string).toISOString(),
-  }));
+    spentAt: iso(r.spent_at)!,
+    createdByName: createdBy && createdBy !== r.member_id ? ((r.created_by_name as string) ?? null) : null,
+    updatedAt: iso(r.updated_at),
+    updatedByName: (r.updated_by_name as string) ?? null,
+  };
+}
+
+export async function getExpenses(month: string): Promise<Expense[]> {
+  const { start, end } = monthRange(month);
+  const rows = await db()`
+    SELECT e.id, e.member_id, m.name AS member_name, e.amount, e.description, e.spent_at,
+      e.created_by, cb.name AS created_by_name, e.updated_at, ub.name AS updated_by_name
+    FROM expenses e
+    JOIN members m ON m.id = e.member_id
+    LEFT JOIN members cb ON cb.id = e.created_by
+    LEFT JOIN members ub ON ub.id = e.updated_by
+    WHERE e.deleted_at IS NULL
+      AND e.spent_at >= ${start.toISOString()} AND e.spent_at < ${end.toISOString()}
+    ORDER BY e.spent_at DESC, e.id DESC
+  `;
+  return rows.map(toExpense);
+}
+
+/** Admin trash: expenses of this month that were deleted (soft). */
+export async function getDeletedExpenses(month: string): Promise<DeletedExpense[]> {
+  const { start, end } = monthRange(month);
+  const rows = await db()`
+    SELECT e.id, e.member_id, m.name AS member_name, e.amount, e.description, e.spent_at,
+      e.created_by, cb.name AS created_by_name, e.updated_at, ub.name AS updated_by_name,
+      e.deleted_at, del.name AS deleted_by_name
+    FROM expenses e
+    JOIN members m ON m.id = e.member_id
+    LEFT JOIN members cb ON cb.id = e.created_by
+    LEFT JOIN members ub ON ub.id = e.updated_by
+    LEFT JOIN members del ON del.id = e.deleted_by
+    WHERE e.deleted_at IS NOT NULL
+      AND e.spent_at >= ${start.toISOString()} AND e.spent_at < ${end.toISOString()}
+    ORDER BY e.deleted_at DESC
+  `;
+  return rows.map((r) => ({ ...toExpense(r), deletedAt: iso(r.deleted_at)!, deletedByName: (r.deleted_by_name as string) ?? null }));
 }
 
 /* ───────────────────────── Settlements ───────────────────────── */
@@ -198,7 +238,7 @@ export async function getSettlements(month: string): Promise<Map<number, Settlem
   const [spentRows, settleRows] = await Promise.all([
     sql`
       SELECT to_char(spent_at AT TIME ZONE 'Asia/Ho_Chi_Minh', 'YYYY-MM') AS month, member_id, SUM(amount) AS total
-      FROM expenses WHERE spent_at < ${end.toISOString()}
+      FROM expenses WHERE deleted_at IS NULL AND spent_at < ${end.toISOString()}
       GROUP BY 1, 2
     `,
     sql`SELECT month, member_id, paid, carry_override FROM settlements WHERE month <= ${month}`,

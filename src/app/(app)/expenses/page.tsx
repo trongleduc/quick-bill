@@ -8,9 +8,11 @@ import { PageSkeleton } from "@/components/skeleton";
 import { Avatar, Card, CardHeader, Empty, PageHeader, Stat, cn } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
 import { colorMap } from "@/lib/colors";
-import { emptySettlement, getExpenses, getSettlements, listAllMembers } from "@/lib/data";
+import { emptySettlement, getDeletedExpenses, getExpenses, getSettlements, listAllMembers } from "@/lib/data";
+import { toExpenseView } from "@/lib/expense-view";
 import { formatVND } from "@/lib/money";
-import { currentMonth, formatShortDate, monthLabel, resolveMonth, shiftMonth, withDayLabels } from "@/lib/month";
+import { currentMonth, formatShortDate, formatTime, monthLabel, resolveMonth, shiftMonth } from "@/lib/month";
+import { DeletedExpenses, type TrashItem } from "./deleted-expenses";
 import { SettlementEdit } from "./settlement-edit";
 
 export const metadata: Metadata = { title: "Chi tiêu chung" };
@@ -29,10 +31,11 @@ async function Expenses({ searchParams }: { searchParams: PageProps<"/expenses">
   const today = currentMonth();
   const month = resolveMonth(sp.m);
 
-  const [expenses, settlements, allMembers] = await Promise.all([
+  const [expenses, settlements, allMembers, deleted] = await Promise.all([
     getExpenses(month),
     getSettlements(month),
     listAllMembers(),
+    user.isAdmin ? getDeletedExpenses(month) : Promise.resolve([]),
   ]);
 
   const active = allMembers.filter((m) => !m.archived);
@@ -42,7 +45,15 @@ async function Expenses({ searchParams }: { searchParams: PageProps<"/expenses">
 
   const total = expenses.reduce((s, e) => s + e.amount, 0);
   const houseCount = active.filter((m) => m.inHouse).length;
-  const views = expenses.map(withDayLabels);
+  const views = expenses.map(toExpenseView);
+  const trash: TrashItem[] = deleted.map((d) => ({
+    id: d.id,
+    description: d.description,
+    amount: d.amount,
+    memberName: d.memberName,
+    spentLabel: formatShortDate(d.spentAt),
+    deletedLabel: `${d.deletedByName ? `${d.deletedByName} xóa` : "Đã xóa"} ${formatTime(d.deletedAt)} ${formatShortDate(d.deletedAt)}`,
+  }));
 
   const slices: DonutSlice[] = allMembers
     .map((m) => {
@@ -192,6 +203,8 @@ async function Expenses({ searchParams }: { searchParams: PageProps<"/expenses">
           suggestions={suggestions}
         />
       </Card>
+
+      {user.isAdmin && trash.length > 0 && <DeletedExpenses items={trash} />}
     </>
   );
 }

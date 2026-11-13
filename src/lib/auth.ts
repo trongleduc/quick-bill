@@ -1,7 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import { redirect } from "next/navigation";
-import { db } from "./db";
+import { db, ensureSchemaOnce } from "./db";
 import { readSession } from "./session";
 
 export type CurrentUser = {
@@ -14,6 +14,7 @@ export type CurrentUser = {
 export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   const session = await readSession();
   if (!session) return null;
+  await ensureSchemaOnce();
   const rows = await db()`
     SELECT id, name, is_admin, session_version
     FROM members
