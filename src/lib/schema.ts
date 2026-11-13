@@ -1,7 +1,7 @@
 // Idempotent schema, safe to run many times (CREATE ... IF NOT EXISTS / ADD COLUMN IF NOT EXISTS).
 // Imported by the setup action and by scripts/db-setup.mjs, so keep it free of imports.
 // Bump SCHEMA_VERSION whenever a statement is added so existing databases migrate on next request.
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export const SCHEMA_STATEMENTS: string[] = [
   `CREATE TABLE IF NOT EXISTS app_meta (
@@ -73,4 +73,6 @@ export const SCHEMA_STATEMENTS: string[] = [
     sort_order INT NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )`,
+  // v3: members can add their own bank accounts; NULL = added before v3 (admin-managed)
+  `ALTER TABLE payment_accounts ADD COLUMN IF NOT EXISTS created_by INT REFERENCES members(id) ON DELETE SET NULL`,
 ];

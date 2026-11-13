@@ -517,38 +517,58 @@ export async function saveSettlement(_: ActionState, fd: FormData): Promise<Acti
   });
 }
 
-/* ───────────────────────── Payment accounts (admin) ───────────────────────── */
+/* ───────────────────────── Payment accounts ───────────────────────── */
+// Everyone can add accounts. Members edit/delete only what they added; admins manage all.
 
 function readAccount(fd: FormData) {
-  const title = str(fd, "title");
-  const holderName = str(fd, "holderName");
-  const bankName = str(fd, "bankName");
-  const accountNumber = str(fd, "accountNumber").replace(/\s+/g, "");
-  if (!title || !holderName || !bankName || !accountNumber) return { error: "Điền đủ tiêu đề, tên, ngân hàng và số tài khoản." } as const;
-  if ([title, holderName, bankName].some((v) => v.length > 80) || accountNumber.length > 40) {
-    return { error: "Thông tin quá dài." } as const;
-  }
+  const tidy = (k: string) => str(fd, k).replace(/\s+/g, " ");
+  const title = tidy("title");
+  const holderName = tidy("holderName");
+  const bankName = tidy("bankName");
+  const accountNumber = str(fd, "accountNumber").replace(/[\s.\-]/g, "");
+  if (!title || !holderName || !bankName || !accountNumber) return { error: "Điền đủ tiêu đề, tên chủ tài khoản, ngân hàng và số tài khoản." } as const;
+  if ([title, holderName, bankName].some((v) => v.length > 80)) return { error: "Thông tin quá dài (tối đa 80 ký tự)." } as const;
+  if (!/^\d{6,19}$/.test(accountNumber)) return { error: "Số tài khoản chỉ gồm chữ số, từ 6 đến 19 số." } as const;
+  if (!/\p{L}/u.test(holderName) || !/\p{L}/u.test(bankName)) return { error: "Tên chủ tài khoản và ngân hàng cần có chữ." } as const;
   return { title, holderName, bankName, accountNumber } as const;
 }
 
 export async function savePaymentAccount(_: ActionState, fd: FormData): Promise<ActionState> {
   return guarded(async () => {
-    await actionAdmin();
+    const user = await actionUser();
     const a = readAccount(fd);
     if ("error" in a) return fail(a.error!);
     const id = intOf(fd, "id");
     const sql = db();
+
+    // Permission first, so nobody learns anything about accounts they can't edit.
     if (id) {
-      await sql`
+      const owner = await sql`SELECT created_by FROM payment_accounts WHERE id = ${id}`;
+      if (!owner[0] || (!user.isAdmin && owner[0].created_by !== user.id)) {
+        return fail("Bạn chỉ sửa được tài khoản do mình thêm.");
+      }
+    }
+
+    const dup = await sql`
+      SELECT 1 FROM payment_accounts
+      WHERE account_number = ${a.accountNumber} AND lower(bank_name) = lower(${a.bankName}) AND id <> ${id ?? 0}
+      LIMIT 1
+    `;
+    if (dup.length) return fail("Tài khoản này đã có trong danh sách.");
+
+    if (id) {
+      const rows = await sql`
         UPDATE payment_accounts SET title = ${a.title}, holder_name = ${a.holderName},
           bank_name = ${a.bankName}, account_number = ${a.accountNumber}
-        WHERE id = ${id}
+        WHERE id = ${id} AND (${user.isAdmin} OR created_by = ${user.id})
+        RETURNING id
       `;
+      if (rows.length === 0) return fail("Bạn chỉ sửa được tài khoản do mình thêm.");
     } else {
       await sql`
-        INSERT INTO payment_accounts (title, holder_name, bank_name, account_number, sort_order)
+        INSERT INTO payment_accounts (title, holder_name, bank_name, account_number, sort_order, created_by)
         VALUES (${a.title}, ${a.holderName}, ${a.bankName}, ${a.accountNumber},
-          (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM payment_accounts))
+          (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM payment_accounts), ${user.id})
       `;
     }
     refresh();
@@ -558,10 +578,14 @@ export async function savePaymentAccount(_: ActionState, fd: FormData): Promise<
 
 export async function deletePaymentAccount(_: ActionState, fd: FormData): Promise<ActionState> {
   return guarded(async () => {
-    await actionAdmin();
+    const user = await actionUser();
     const id = intOf(fd, "id");
     if (!id) return fail("Thiếu tài khoản.");
-    await db()`DELETE FROM payment_accounts WHERE id = ${id}`;
+    const rows = await db()`
+      DELETE FROM payment_accounts WHERE id = ${id} AND (${user.isAdmin} OR created_by = ${user.id})
+      RETURNING id
+    `;
+    if (rows.length === 0) return fail("Bạn chỉ xóa được tài khoản do mình thêm.");
     refresh();
     return ok("Đã xóa tài khoản.");
   });

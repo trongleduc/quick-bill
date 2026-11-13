@@ -295,12 +295,16 @@ export type PaymentAccount = {
   holderName: string;
   bankName: string;
   accountNumber: string;
+  /** Member who added it; null for accounts from before members could add their own. */
+  createdById: number | null;
+  createdByName: string | null;
 };
 
 export async function listPaymentAccounts(): Promise<PaymentAccount[]> {
   const rows = await db()`
-    SELECT id, title, holder_name, bank_name, account_number
-    FROM payment_accounts ORDER BY sort_order, id
+    SELECT a.id, a.title, a.holder_name, a.bank_name, a.account_number, a.created_by, m.name AS created_by_name
+    FROM payment_accounts a LEFT JOIN members m ON m.id = a.created_by
+    ORDER BY a.sort_order, a.id
   `;
   return rows.map((r) => ({
     id: r.id as number,
@@ -308,5 +312,7 @@ export async function listPaymentAccounts(): Promise<PaymentAccount[]> {
     holderName: r.holder_name as string,
     bankName: r.bank_name as string,
     accountNumber: r.account_number as string,
+    createdById: (r.created_by as number | null) ?? null,
+    createdByName: (r.created_by_name as string | null) ?? null,
   }));
 }

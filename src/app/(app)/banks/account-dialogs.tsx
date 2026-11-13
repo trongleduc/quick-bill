@@ -12,7 +12,7 @@ function AccountForm({ account, onDone }: { account?: PaymentAccount; onDone: ()
   return (
     <ActionForm action={savePaymentAccount} quietSuccess onSuccess={onDone} className="flex flex-col gap-3.5">
       {account && <input type="hidden" name="id" value={account.id} />}
-      <Field label="Tiêu đề" htmlFor="acc-title" hint="Ví dụ: Tiền nhà, Quỹ chung, Trả lại tiền chợ">
+      <Field label="Tiêu đề" htmlFor="acc-title" hint="Ví dụ: Tiền nhà, Quỹ chung, Trả tiền chợ cho An">
         <input id="acc-title" name="title" defaultValue={account?.title} maxLength={80} className={inputClass} />
       </Field>
       <Field label="Tên chủ tài khoản" htmlFor="acc-holder">
@@ -22,7 +22,7 @@ function AccountForm({ account, onDone }: { account?: PaymentAccount; onDone: ()
         <Field label="Ngân hàng" htmlFor="acc-bank">
           <input id="acc-bank" name="bankName" defaultValue={account?.bankName} maxLength={80} placeholder="Vietcombank" className={inputClass} />
         </Field>
-        <Field label="Số tài khoản" htmlFor="acc-number">
+        <Field label="Số tài khoản" htmlFor="acc-number" hint="Chỉ gồm chữ số.">
           <input
             id="acc-number"
             name="accountNumber"
