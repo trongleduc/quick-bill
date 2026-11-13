@@ -1,36 +1,41 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Sổ Nhà
 
-## Getting Started
+Ứng dụng chia tiền nhà và ghi chi tiêu chung trong tháng. Next.js 16 + Neon Postgres.
 
-First, run the development server:
+## Tính năng
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+- **Tài khoản**: admin tạo thành viên và cấp mật khẩu. Khi đăng nhập, mỗi người chọn tên rồi nhập mật khẩu của mình.
+- **Tiền nhà**: tiền thuê nhà, điện, nước, gửi xe máy, rác, phí dịch vụ, sinh hoạt phí. Mỗi khoản có thể nhập tổng rồi chia đều (chọn người được chia) hoặc nhập riêng từng người. Bảng theo tháng, so sánh điện nước với tháng trước, biểu đồ 6 tháng.
+- **Chi tiêu chung**: ai cũng tự ghi khoản mình đã chi cho nhà (thời gian mặc định là lúc lưu, có thể đổi; số tiền gõ được kiểu `55k`, `1tr2`). Có biểu đồ tròn theo người, danh sách theo ngày.
+- **Thanh toán lại**: tổng tiền mỗi người đã chi, admin ghi số đã trả. Phần chưa trả tự chuyển sang tháng sau (admin có thể ghi đè).
+- **Chuyển khoản**: danh sách tài khoản ngân hàng chung, bấm để chép số tài khoản.
+- Giao diện sáng/tối, dùng được trên điện thoại và laptop.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Chạy lần đầu
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+1. Tạo database trên [Neon](https://neon.tech), lấy chuỗi kết nối (Pooled connection).
+2. Sao chép `.env.example` thành `.env.local` và điền:
+   - `DATABASE_URL`: chuỗi kết nối Neon
+   - `SESSION_SECRET`: chuỗi ngẫu nhiên tối thiểu 32 ký tự
+     (`node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`)
+3. Cài và chạy:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+   ```bash
+   npm install
+   npm run dev
+   ```
 
-## Learn More
+4. Mở http://localhost:3000. Lần đầu app chuyển tới `/setup` để tạo tài khoản admin; bảng trong database được tạo tự động ở bước này.
+   (Nếu muốn tạo bảng trước bằng tay: `npm run db:setup`.)
+5. Vào **Thành viên** để thêm người và cấp mật khẩu, sau đó vào **Tiền nhà → Nhập tiền nhà**.
 
-To learn more about Next.js, take a look at the following resources:
+## Deploy
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Deploy lên Vercel như một app Next.js bình thường, khai báo `DATABASE_URL` và `SESSION_SECRET` trong Environment Variables.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Cấu trúc
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- `src/lib/data.ts`: truy vấn dữ liệu (tiền nhà, chi tiêu, công nợ chuyển tháng)
+- `src/app/actions.ts`: server actions; mỗi action tự kiểm tra đăng nhập và quyền admin
+- `src/lib/schema.ts`: schema database
+- `src/app/(app)/`: các trang sau khi đăng nhập
